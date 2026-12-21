@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from scorer.eligibility import exclusion_reason, skipped_score
 from scorer.llm import LLMError, call_codex
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -152,6 +153,9 @@ def _enforce_score_caps(result: dict[str, Any]) -> dict[str, Any]:
 
 def score_job(job: dict[str, Any], profile: dict[str, Any], *, timeout: int = 120, attempts: int = 1) -> dict[str, Any]:
     """Score one job. On LLM failure returns a result with `error` set."""
+    reason = exclusion_reason(job)
+    if reason:
+        return skipped_score(reason)
     prompt = _job_payload(job, profile)
     last_err: str | None = None
     for attempt in range(1, max(1, attempts) + 1):

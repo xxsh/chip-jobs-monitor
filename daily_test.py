@@ -396,10 +396,59 @@ class DailyTests(unittest.TestCase):
             current_jobs=current, previous_jobs=previous, previous_snapshot_file="/tmp/prev.json", score_fn=fake,
         )
         self.assertEqual([j["jr"] for j in received["jobs"]], ["JR3"])
-        intern = next(j for j in report["rankedJobs"] if j["jr"] == "JR2")
+        self.assertEqual([j["jr"] for j in report["rankedJobs"]], ["JR3"])
+        intern = next(j for j in report["scoredThisRun"] if j["jr"] == "JR2")
         self.assertEqual(intern["recommendation"], "Skip")
         self.assertEqual(intern["score"], 0)
         self.assertEqual(intern["skippedReason"], "intern")
+
+    def test_new_grads_and_interns_never_use_slots_or_return_from_ledger(self):
+        date = "2026-12-21"
+        current = [
+            {"id": 1, "name": "Compute System Arch Engineer, AI Infra - New College Grad 2027"},
+            {"id": 2, "name": "ASIC Intern"},
+            {"id": 3, "name": "SCG ArchDesign Engineer - New College Graduate 2027"},
+            {"id": 4, "name": "Senior Data Infrastructure Engineer"},
+        ]
+        report = daily.build_report(
+            current_jobs=current, previous_jobs=[], previous_snapshot_file="previous.json",
+            snapshot_history=[{"label": "2026-12-01", "jobs": []}, {"label": date, "jobs": current}],
+            report_date=date, max_scoring_jobs_per_run=1,
+            successful_score_keys={"1", "2"},
+            ledger_jobs=[{"id": i, "score": 74, "firstSeenDate": date} for i in (1, 2)],
+            score_fn=lambda jobs: [{"id": j["id"], "score": 72, "suitability": "Good fit"} for j in jobs],
+        )
+        self.assertEqual(report["addedCount"], 4)
+        self.assertEqual(report["modelScoreCandidateCount"], 1)
+        self.assertEqual(report["deferredScoreCount"], 0)
+        self.assertEqual(report["rankedJobCount"], 1)
+        self.assertEqual([j["id"] for j in report["rankedJobs"]], [4])
+        self.assertEqual(report["fitSummary"]["lowFit"], 0)
+        stored = {j["id"]: j for j in report["scoredThisRun"]}
+        self.assertEqual(set(stored), {3, 4})
+        self.assertEqual(stored[3]["skippedReason"], "new_grad")
+        self.assertEqual(stored[3]["score"], 0)
+
+    def test_excluded_roles_do_not_appear_in_digests_or_erase_cancellations(self):
+        report = daily.build_report(
+            current_jobs=[{"id": 1, "name": "New College Grad 2027"}],
+            previous_jobs=[
+                {"id": 2, "jr": "JR2", "name": "ASIC Intern"},
+                {"id": 3, "jr": "JR3", "name": "GPU Engineer - New Grad"},
+                {"id": 4, "jr": "JR4", "name": "Senior GPU Engineer"},
+            ],
+            previous_snapshot_file="previous.json",
+        )
+        grouped = daily.build_grouped([{"source": "nvidia", "display": "NVIDIA", "report": report}])
+        for rendered in (daily.render_markdown(report), daily.render_telegram_digest(report),
+                         daily.render_grouped_markdown(grouped), daily.render_grouped_telegram(grouped)):
+            self.assertIn("Senior GPU Engineer", rendered)
+            self.assertNotIn("ASIC Intern", rendered)
+            self.assertNotIn("New Grad", rendered)
+            self.assertNotIn("New College Grad", rendered)
+            self.assertNotIn("No new jobs today", rendered)
+        self.assertEqual(report["canceledCount"], 3)
+        self.assertEqual(len(report["canceledJobs"]), 3)
 
     def test_is_intern_job(self):
         self.assertTrue(daily.is_intern_job({"name": "Software Engineering Intern - 2026"}))

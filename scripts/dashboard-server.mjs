@@ -12,6 +12,10 @@ const ROOT = path.dirname(path.dirname(MODULE_PATH));
 const WEB_DIR = path.join(ROOT, 'web');
 const PORT = Number.parseInt(process.env.DASHBOARD_PORT || '4173', 10);
 const PROFILE_CACHE = path.join(ROOT, 'scorer', 'cache', 'profile_latest.json');
+const titleRules = JSON.parse(fs.readFileSync(
+  path.join(ROOT, 'scorer', 'src', 'scorer', 'excluded_titles.json'), 'utf8',
+));
+const excludedTitles = Object.values(titleRules).flat().join('|');
 
 const SOURCE_LABELS = {
   amd: 'AMD',
@@ -266,6 +270,7 @@ async function queryTrends() {
         JOIN runs r ON r.id = j.latest_seen_run_id
         JOIN latest_run lr ON lr.source = j.source AND lr.location_slug = r.location_slug
         WHERE j.last_seen_date >= lr.latest_run_date
+          AND NOT REGEXP_LIKE(COALESCE(j.title, ''), ?, 'i')
       ),
       score_events AS (
         SELECT
@@ -359,6 +364,7 @@ async function queryTrends() {
         GROUP BY source, date, suitability
         ORDER BY date, source
       `,
+      [excludedTitles],
     );
 
     const [scoreStats] = await connection.execute(
@@ -369,6 +375,7 @@ async function queryTrends() {
         WHERE score IS NOT NULL
         GROUP BY source
       `,
+      [excludedTitles],
     );
 
     const [roles] = await connection.execute(
@@ -400,6 +407,7 @@ async function queryTrends() {
         ORDER BY score DESC, scoreUpdatedAt DESC, title
         LIMIT 500
       `,
+      [excludedTitles],
     );
 
     const [scoreEventRows] = await connection.execute(`
@@ -412,18 +420,19 @@ async function queryTrends() {
     const [recentAdds] = await connection.execute(`
       SELECT source, DATE_FORMAT(first_seen_date, '%Y-%m-%d') AS date, jr, title, link, department
       FROM jobs
-      WHERE first_seen_date IS NOT NULL
+      WHERE first_seen_date IS NOT NULL AND NOT REGEXP_LIKE(COALESCE(title, ''), ?, 'i')
       ORDER BY first_seen_date DESC, id DESC
       LIMIT 18
-    `);
+    `, [excludedTitles]);
 
     const [recentCancels] = await connection.execute(`
       SELECT c.source, DATE_FORMAT(r.run_date, '%Y-%m-%d') AS date, c.jr, c.title
       FROM cancellations c
       JOIN runs r ON r.id = c.run_id
+      WHERE NOT REGEXP_LIKE(COALESCE(c.title, ''), ?, 'i')
       ORDER BY r.run_date DESC, c.id DESC
       LIMIT 12
-    `);
+    `, [excludedTitles]);
 
     const aggregate = aggregateRuns(runs);
     const movementSeries = buildMovementSeries(runs, postedAddRows);

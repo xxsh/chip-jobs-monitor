@@ -1,0 +1,14 @@
+{
+  "intern": [
+    "\\b(?:interns?|internships?|working student|student worker|co-op)\\b",
+    "实习|實習"
+  ],
+  "new_grad": [
+    "\\b(?:new|fresh|recent|college|university)[\\s-]+(?:(?:college|university)[\\s-]+)?grad(?:uate)?s?\\b",
+    "\\b(?:ncg|graduate[\\s-]+(?:program(?:me)?|trainee|scheme|(?:[a-z]+[\\s-]+){0,3}engineer))\\b",
+    "\\b(?:campus|college|university)[\\s-]+(?:hires?|hiring|recruitment|recruits?)\\b",
+    "\\b20[0-9]{2}(?:[-–/][0-9]{2,4})?[\\s-]+(?:campus|graduates?|early[\\s-]+career)\\b",
+    "\\b(?:campus|graduates?|early[\\s-]+career)[\\s–—,/(\\[-]+20[0-9]{2}\\b",
+    "校招|校园招聘|应届|校園招聘|應屆|20[0-9]{2}\\s*届"
+  ]
+}

@@ -10,14 +10,44 @@ import json
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(ROOT, "scorer", "src"))
 
-from scorer.score import _enforce_score_caps, _format_list, _job_payload, SCHEMA_PATH  # noqa: E402
+from scorer.score import _enforce_score_caps, _format_list, _job_payload, score_job, SCHEMA_PATH  # noqa: E402
 
 SMOKE_FIXTURES = os.path.join(ROOT, "fixtures", "scoring_smoke_jobs.json")
 PROFILE_CACHE = os.path.join(ROOT, "scorer", "cache", "profile_latest.json")
+
+
+class ExclusionTests(unittest.TestCase):
+    @patch("scorer.score.call_codex")
+    def test_skip_before_model(self, model):
+        for title in (
+            "Compute System Arch Engineer, AI Infra - New College Grad 2027",
+            "NVIDIA 2027 New College Graduate: Hardware ASIC Engineering",
+            "ASIC Design - New Grad", "GPU Engineer - NCG", "Graduate Applications Engineer",
+            "Software Engineer (2026-27 Campus, International Technology Team)",
+            "Solutions Architect, Early Career – [2026-2027]", "New graduate or Entry-level Engineer",
+            "2027届软件工程师", "应届毕业生 - 软件工程师", "校园招聘 硬件工程师",
+            "校招工程师", "Graduate Software Engineer", "Engineering Co-op",
+            "AI Internship", "Hardware Intern", "软件实习生",
+        ):
+            with self.subTest(title=title):
+                result = score_job({"title": title}, {})
+                self.assertEqual(result["score"], 0)
+                self.assertEqual(result["recommendation"], "Skip")
+                self.assertIn(result["skippedReason"], ("intern", "new_grad"))
+        model.assert_not_called()
+
+    @patch("scorer.score.call_codex", return_value={"score": 74})
+    def test_ordinary_roles_still_scored(self, model):
+        for title in ("International Finance", "Senior Campus Network Engineer", "Internal Tools Engineer",
+                      "University Relations Manager", "Senior Engineer - 2027", "Junior Software Engineer"):
+            with self.subTest(title=title):
+                result = score_job({"name": title, "description": "Mentor interns and new college graduates."}, {})
+                self.assertEqual(result["score"], 74)
 
 
 class FormatListTests(unittest.TestCase):

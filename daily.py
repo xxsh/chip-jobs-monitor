@@ -32,6 +32,11 @@ SKIP_FETCH = os.environ.get("NVIDIA_SKIP_FETCH") == "1"
 SNAPSHOT_DIR = os.path.join(__dirname, "snapshots")
 REPORT_DIR = os.path.join(__dirname, "reports")
 SCORER_DIR = os.path.join(__dirname, "scorer")
+SCORER_SRC = os.path.join(SCORER_DIR, "src")
+if SCORER_SRC not in sys.path:
+    sys.path.insert(0, SCORER_SRC)
+from scorer.eligibility import exclusion_reason, skipped_score  # noqa: E402
+
 PROFILE_CACHE = os.path.join(SCORER_DIR, "cache", "profile_latest.json")
 SCORER_PYTHON = os.environ.get("SCORER_PYTHON") or os.path.join(SCORER_DIR, ".venv", "bin", "python")
 LOCK_DIR = os.path.join(__dirname, "logs", "daily.lock")
@@ -311,18 +316,10 @@ def partition_diff(current_jobs, previous_jobs):
 
 
 def is_intern_job(job):
-    text = " ".join(
-        str(x)
-        for x in (
-            job.get("name"),
-            job.get("title"),
-        )
-        if x
-    )
-    return bool(re.search(r"\b(intern|internship)\b", text, re.I)) or "实习" in text
+    return exclusion_reason(job) == "intern"
 
 
-def build_skipped_intern_score(job):
+def build_skipped_score(job: dict, reason: str) -> dict:
     title = job.get("name") or job.get("title") or "(unknown)"
     return {
         "jr": job.get("jr"),
@@ -332,15 +329,7 @@ def build_skipped_intern_score(job):
         "locations": job.get("locations"),
         "department": job.get("department"),
         "posted": job.get("datePosted") or job.get("postedTs"),
-        "score": 0,
-        "suitability": "Low fit",
-        "recommendation": "Skip",
-        "matchedReasons": [],
-        "gapReasons": [
-            "Internship roles are skipped because the experience level is too far below the target profile."
-        ],
-        "verdict": "Skipped automatically: internship-level role.",
-        "skippedReason": "intern",
+        **skipped_score(reason),
         "firstSeenDate": job.get("firstSeenDate"),
     }
 
@@ -365,9 +354,6 @@ def run_scorer(jobs):
         return []
     ensure_profile_cache()
 
-    scorer_src = os.path.join(SCORER_DIR, "src")
-    if scorer_src not in sys.path:
-        sys.path.insert(0, scorer_src)
     os.environ["CODEX_HOME"] = SCORER_CODEX_HOME
     from scorer.score import load_profile, score_job  # noqa: E402
 
@@ -452,7 +438,13 @@ def attach_scoring_dates(scored_jobs, source_jobs):
     return out
 
 
+def _display_report(report: dict) -> dict:
+    # Keep the complete cancellation list for persistence and market totals.
+    return {**report, "canceledJobs": [j for j in report.get("canceledJobs", []) if not exclusion_reason(j)]}
+
+
 def render_markdown(report):
+    report = _display_report(report)
     md = f"# NVIDIA daily jobs — {report['date']}\n\n"
     md += f"- Jobs today: {report['currentJobCount']}\n"
     md += f"- Added: {report['addedCount']}\n"
@@ -476,11 +468,12 @@ def render_markdown(report):
         return md
 
     if not report["rankedJobs"]:
-        md += (
-            f"\nNo jobs scored in this run; {report['deferredScoreCount']} active unscored jobs remain queued.\n"
-            if report.get("deferredScoreCount")
-            else "\nNo newly added NVIDIA jobs today.\n"
-        )
+        if report.get("deferredScoreCount"):
+            md += f"\n{report['deferredScoreCount']} active unscored jobs remain queued.\n"
+        elif report["addedCount"]:
+            md += "\nNo newly scored jobs.\n"
+        else:
+            md += "\nNo newly added NVIDIA jobs today.\n"
         if report["canceledJobs"]:
             md += "\n## Canceled\n"
             for j in report["canceledJobs"]:
@@ -553,6 +546,7 @@ def fit_icon(suitability):
 
 
 def render_telegram_digest(report):
+    report = _display_report(report)
     lines = []
     ranked_job_count = report.get("rankedJobCount", len(report["rankedJobs"]))
     backlog_count = report.get("backlogCount") or 0
@@ -577,6 +571,8 @@ def render_telegram_digest(report):
             lines.append(
                 f"No jobs scored in this run; {deferred_score_count} active unscored jobs remain queued."
             )
+        elif report["addedCount"]:
+            lines.append("No newly scored jobs.")
         else:
             lines.append("No new jobs today.")
         if report["canceledJobs"]:
@@ -730,8 +726,16 @@ def build_report(
     else:
         score_candidates = [{**job, "firstSeenDate": report_date} for job in new_jobs]
 
-    skipped_intern_jobs = [build_skipped_intern_score(job) for job in score_candidates if is_intern_job(job)]
-    model_score_candidates = [job for job in score_candidates if not is_intern_job(job)]
+    # Check the current title even when the ledger holds an older positive score.
+    excluded = {job_key(j): reason for j in current_jobs if (reason := exclusion_reason(j))}
+    skipped_jobs = []
+    model_score_candidates = []
+    for job in score_candidates:
+        reason = excluded.get(job_key(job))
+        if reason:
+            skipped_jobs.append(build_skipped_score(job, reason))
+        else:
+            model_score_candidates.append(job)
     # Per-source policy filter (e.g. non-semi sources only score AI/data-related titles).
     # Filtered-out jobs are still in the snapshot + MySQL — they just don't reach codex.
     score_filtered_count = 0
@@ -755,18 +759,18 @@ def build_report(
         deferred_jobs = []
 
     scored_by_model = attach_scoring_dates(score_fn(jobs_to_score), jobs_to_score)
-    fresh_jobs = [*scored_by_model, *skipped_intern_jobs]
-    fresh_keys = {job_key(j) for j in fresh_jobs}
+    fresh_keys = {job_key(j) for j in scored_by_model}
     # Digest = today's diff vs yesterday. Restrict both fresh (this run's LLM work) and
     # historical (ledger pre-fills) to firstSeenDate == today. Backlog catch-ups scored
     # this run still advance MySQL and appear in the full markdown report, but they are
     # not "today's change" and don't surface in the Telegram digest — same-day re-runs
     # must produce a stable digest, which requires excluding any fresh-vs-ledger drift
     # on non-today entries.
-    todays_fresh = [j for j in fresh_jobs if j.get("firstSeenDate") == report_date]
+    todays_fresh = [j for j in scored_by_model if j.get("firstSeenDate") == report_date]
     todays_ledger = [
         j for j in (ledger_jobs or [])
         if j.get("firstSeenDate") == report_date and job_key(j) not in fresh_keys
+        and job_key(j) not in excluded
     ]
     scored = sort_scored([*todays_fresh, *todays_ledger])
     # Everything actually scored this run that should advance the authoritative
@@ -775,9 +779,10 @@ def build_report(
     # if they aren't persisted they never count as "handled" and get re-scored from
     # scratch every run, so the backlog never drains. Includes today's ledger pre-fills
     # (already persisted; upsert is idempotent). Persistence reads this, not rankedJobs.
-    scored_this_run = [*fresh_jobs, *todays_ledger]
-    backlog_count = len([j for j in fresh_jobs if j.get("firstSeenDate") and j["firstSeenDate"] != report_date])
-    score_error_count = len([j for j in fresh_jobs if j.get("error")])
+    # Record skips once for deduplication, without ranking them as low-fit jobs.
+    scored_this_run = [*scored_by_model, *skipped_jobs, *todays_ledger]
+    backlog_count = len([j for j in scored_by_model if j.get("firstSeenDate") and j["firstSeenDate"] != report_date])
+    score_error_count = len([j for j in scored_by_model if j.get("error")])
     scored_dates = sorted({j["firstSeenDate"] for j in scored if j.get("firstSeenDate")})
     deferred_dates = sorted({j["firstSeenDate"] for j in deferred_jobs if j.get("firstSeenDate")})
 
@@ -1099,7 +1104,7 @@ def render_grouped_markdown(grouped):
             md += f"\n## {entry['display']} (failed)\n"
             md += f"\n_Fetch failed:_ {short_error(entry.get('error', 'unknown error'), 300)}\n"
             continue
-        r = entry["report"]
+        r = _display_report(entry["report"])
         md += f"\n## {entry['display']} (+{r['addedCount']}, {r['rankedJobCount']} scored, -{r['canceledCount']})\n"
         if r.get("baselineCreated"):
             md += "\nBaseline established today.\n"
@@ -1149,7 +1154,7 @@ def render_grouped_telegram(grouped):
         if entry.get("status") == "error":
             try_append(f"\n\n=== {entry['display']} ===\n❌ Fetch failed: {short_error(entry.get('error', 'unknown error'))}")
             continue
-        r = entry["report"]
+        r = _display_report(entry["report"])
         if r.get("baselineCreated"):
             try_append(f"\n\n=== {entry['display']} ===\nBaseline established.")
             continue
