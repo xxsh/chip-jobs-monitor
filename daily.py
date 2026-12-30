@@ -36,6 +36,12 @@ SCORER_SRC = os.path.join(SCORER_DIR, "src")
 if SCORER_SRC not in sys.path:
     sys.path.insert(0, SCORER_SRC)
 from scorer.eligibility import exclusion_reason, skipped_score  # noqa: E402
+from scorer.intent import (  # noqa: E402
+    DEFAULT_MIN_PROBABILITY as DEFAULT_INTENT_MIN_PROBABILITY,
+    low_intent_skipped_score,
+    should_pass_intent_gate,
+    triage_jobs,
+)
 
 PROFILE_CACHE = os.path.join(SCORER_DIR, "cache", "profile_latest.json")
 SCORER_PYTHON = os.environ.get("SCORER_PYTHON") or os.path.join(SCORER_DIR, ".venv", "bin", "python")
@@ -57,6 +63,22 @@ SCORER_CONCURRENCY = max(1, min(3, bounded_int(os.environ.get("NVIDIA_SCORER_CON
 SCORER_JOB_TIMEOUT_SECONDS = bounded_int(os.environ.get("NVIDIA_SCORER_JOB_TIMEOUT_SECONDS"), 90, 15, 600)
 SCORER_ATTEMPTS = bounded_int(os.environ.get("NVIDIA_SCORER_ATTEMPTS"), 1, 1, 3)
 MAX_SCORING_JOBS_PER_RUN = bounded_int(os.environ.get("NVIDIA_MAX_SCORING_JOBS_PER_RUN"), 10, 0, 100)
+
+
+def _bounded_float(value, fallback, lo, hi):
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        n = fallback
+    return max(lo, min(hi, n))
+
+
+INTENT_MIN_PROBABILITY = _bounded_float(
+    os.environ.get("INTENT_TRIAGE_MIN_PROBABILITY"),
+    DEFAULT_INTENT_MIN_PROBABILITY,
+    0.0,
+    1.0,
+)
 
 
 def resolve_scorer_codex_home():
@@ -332,6 +354,43 @@ def build_skipped_score(job: dict, reason: str) -> dict:
         **skipped_score(reason),
         "firstSeenDate": job.get("firstSeenDate"),
     }
+
+
+def build_low_intent_skipped_score(job: dict, entry: dict) -> dict:
+    title = job.get("name") or job.get("title") or "(unknown)"
+    return {
+        "jr": job.get("jr"),
+        "id": job.get("id"),
+        "title": title,
+        "link": job.get("link"),
+        "locations": job.get("locations"),
+        "department": job.get("department"),
+        "posted": job.get("datePosted") or job.get("postedTs"),
+        **low_intent_skipped_score(entry),
+        "firstSeenDate": job.get("firstSeenDate"),
+    }
+
+
+def run_intent_triage(jobs):
+    """Stage-1 Jev-style semantic intent gate before allocating Codex scoring slots."""
+    if not jobs:
+        return {}
+    ensure_profile_cache()
+    os.environ["CODEX_HOME"] = SCORER_CODEX_HOME
+    from scorer.score import load_profile  # noqa: E402
+
+    profile = load_profile(Path(PROFILE_CACHE))
+    print(f"  intent-triage: screening {len(jobs)} candidate job(s)...", file=sys.stderr, flush=True)
+    decisions = triage_jobs(jobs, profile, key_fn=job_key)
+    if decisions:
+        passed = sum(1 for j in jobs if should_pass_intent_gate(decisions.get(job_key(j)), INTENT_MIN_PROBABILITY))
+        print(
+            f"  intent-triage: {passed}/{len(jobs)} passed (>= {INTENT_MIN_PROBABILITY:.2f}), "
+            f"{len(jobs) - passed} skipped as low_intent",
+            file=sys.stderr,
+            flush=True,
+        )
+    return decisions
 
 
 def ensure_profile_cache():
@@ -673,6 +732,8 @@ def build_report(
     report_date=None,
     max_scoring_jobs_per_run=None,
     score_fn=run_scorer,
+    triage_fn=None,
+    intent_min_probability=None,
     source=None,
     profile_hash=None,
     ledger_jobs=None,
@@ -682,6 +743,8 @@ def build_report(
         report_date = SNAPSHOT_LABEL
     if max_scoring_jobs_per_run is None:
         max_scoring_jobs_per_run = MAX_SCORING_JOBS_PER_RUN
+    if intent_min_probability is None:
+        intent_min_probability = INTENT_MIN_PROBABILITY
     profile_highlights = load_profile_highlights()
 
     if not previous_snapshot_file:
@@ -751,6 +814,20 @@ def build_report(
     # cap boundary — backlog re-scores (firstSeenDate != today) don't show in the digest
     # anyway, so deferring them costs nothing visible.
     model_score_candidates.sort(key=lambda job: 0 if job.get("firstSeenDate") == report_date else 1)
+    # Stage-1 Jev-style semantic intent gate: screen candidates before consuming the
+    # per-run Codex cap, recording low_intent skips into scoredThisRun for dedup.
+    intent_skipped_count = 0
+    if triage_fn is not None and model_score_candidates:
+        triage_decisions = triage_fn(model_score_candidates) or {}
+        kept_candidates = []
+        for job in model_score_candidates:
+            entry = triage_decisions.get(job_key(job))
+            if should_pass_intent_gate(entry, intent_min_probability):
+                kept_candidates.append(job)
+            else:
+                skipped_jobs.append(build_low_intent_skipped_score(job, entry))
+                intent_skipped_count += 1
+        model_score_candidates = kept_candidates
     if max_scoring_jobs_per_run > 0:
         jobs_to_score = model_score_candidates[:max_scoring_jobs_per_run]
         deferred_jobs = model_score_candidates[max_scoring_jobs_per_run:]
@@ -770,7 +847,7 @@ def build_report(
     todays_ledger = [
         j for j in (ledger_jobs or [])
         if j.get("firstSeenDate") == report_date and job_key(j) not in fresh_keys
-        and job_key(j) not in excluded
+        and job_key(j) not in excluded and not j.get("skippedReason")
     ]
     scored = sort_scored([*todays_fresh, *todays_ledger])
     # Everything actually scored this run that should advance the authoritative
@@ -803,6 +880,7 @@ def build_report(
         "scoreCandidateCount": len(score_candidates),
         "modelScoreCandidateCount": len(model_score_candidates),
         "scoreFilteredCount": score_filtered_count,
+        "intentSkippedCount": intent_skipped_count,
         "scoreLimit": max_scoring_jobs_per_run,
         "backlogCount": backlog_count,
         "deferredScoreCount": len(deferred_jobs),
@@ -994,6 +1072,7 @@ def run_one_source(source, seed=False):
             successful_score_keys=set(),
             report_date=SNAPSHOT_LABEL,
             max_scoring_jobs_per_run=0,  # no per-run cap: score the whole backlog
+            triage_fn=run_intent_triage,
             source=source,
             profile_hash=current_profile_hash,
             score_filter=score_filter,
@@ -1013,6 +1092,7 @@ def run_one_source(source, seed=False):
             snapshot_history=history,
             successful_score_keys=successful,
             ledger_jobs=ledger_jobs,
+            triage_fn=run_intent_triage,
             source=source,
             profile_hash=current_profile_hash,
             score_filter=score_filter,

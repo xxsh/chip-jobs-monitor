@@ -290,6 +290,7 @@ async function queryTrends() {
           0 AS source_rank
         FROM resume_scores rs
         WHERE rs.score IS NOT NULL
+          AND JSON_EXTRACT(rs.raw_score, '$.skippedReason') IS NULL
         UNION ALL
         SELECT
           s.id AS event_id,
@@ -305,6 +306,7 @@ async function queryTrends() {
           1 AS source_rank
         FROM scores s
         WHERE s.score IS NOT NULL
+          AND s.skipped_reason IS NULL
       ),
       ranked_score_events AS (
         SELECT

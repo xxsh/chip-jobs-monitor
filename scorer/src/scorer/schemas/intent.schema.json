@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Exact id of the input job."
+          },
+          "decision": {
+            "type": "string",
+            "enum": ["yes", "maybe", "no"]
+          },
+          "intentProbability": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "track": {
+            "type": "string",
+            "enum": [
+              "ATE_SILICON_TEST",
+              "TEST_DATA_PLATFORM",
+              "DATA_PLATFORM_ANALYTICS",
+              "AI_AGENT_TOOLING",
+              "OTHER"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "decision", "intentProbability", "track", "reason"]
+      }
+    }
+  },
+  "required": ["decisions"]
+}
