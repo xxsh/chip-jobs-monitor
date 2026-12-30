@@ -22,7 +22,9 @@ const applicationCountEl = document.querySelector('#applicationCount');
 let allRoles = [];
 
 const sourceColors = {
+  amazon: '#d97706',
   amd: '#d3352f',
+  apple: '#2c2c2e',
   arm: '#008c95',
   intel: '#2468b2',
   nvidia: '#6aa619',

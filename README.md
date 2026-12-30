@@ -4,7 +4,7 @@ A daily job watcher for semiconductor career sites that scores newly-posted role
 against **your** resume using an LLM, then emits a grouped-by-company report
 (Markdown / JSON / Telegram).
 
-It currently monitors **NVIDIA, AMD, Intel, and Arm** (all filtered to a location,
+It currently monitors **NVIDIA, AMD, Intel, Arm, Amazon, and Apple** (all filtered to a location,
 Shanghai by default) and is easy to extend to more companies. Despite the legacy
 internal name `nvidia-...` in a few places, it is multi-company.
 
@@ -124,7 +124,7 @@ parameterized — Intel/NXP/etc.), Radancy (`arm.py`).
 ## Tests
 
 ```bash
-.venv/bin/python -m unittest daily_test test_arm_source   # pipeline + source unit tests
+.venv/bin/python -m unittest daily_test test_arm_source test_apple_source   # pipeline + source unit tests
 .venv/bin/python verify_fetch_render.py                   # NVIDIA render is byte-stable
 node --test                                               # db.mjs suite (needs Node)
 .venv/bin/python verify_db.py                             # db.py == db.mjs (needs MySQL)
@@ -135,7 +135,7 @@ node --test                                               # db.mjs suite (needs 
 ```
 daily.py            orchestrator (live entry point)
 fetch.py            NVIDIA scraper (Playwright)
-sources/            HTTP adapters for other companies (amd, arm, intel, ...)
+sources/            HTTP adapters for other companies (amazon, amd, apple, arm, intel, ...)
 scorer/             LLM scoring + resume-profile extraction (calls codex)
 db.py / db.mjs      MySQL persistence (Python live; Node still used by scripts/dashboard)
 scripts/, web/      MySQL admin scripts + a local dashboard (Node, optional)
