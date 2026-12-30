@@ -18,7 +18,9 @@ const titleRules = JSON.parse(fs.readFileSync(
 const excludedTitles = Object.values(titleRules).flat().join('|');
 
 const SOURCE_LABELS = {
+  amazon: 'Amazon',
   amd: 'AMD',
+  apple: 'Apple',
   arm: 'Arm',
   intel: 'Intel',
   nvidia: 'NVIDIA',

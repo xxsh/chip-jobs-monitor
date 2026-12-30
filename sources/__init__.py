@@ -23,6 +23,7 @@ import re
 
 from .amazon import fetch_amazon
 from .amd import fetch_amd
+from .apple import fetch_apple
 from .arm import fetch_arm
 from .workday import make_workday_fetcher
 
@@ -42,9 +43,43 @@ _AI_DATA_TITLE_RE = re.compile(
 )
 
 
+# Apple mixes silicon/hardware/software/AI roles with retail, sales, marketing, and G&A.
+# Pass technical teams directly; reject Apple Retail; filter remaining teams (e.g. Operations,
+# Corporate Functions) by engineering/test/validation/AI/data title keywords.
+_APPLE_TECH_TEAMS = frozenset({
+    "hardware",
+    "software and services",
+    "machine learning and ai",
+})
+_APPLE_SKIP_TEAMS = frozenset({
+    "apple retail",
+})
+_APPLE_NON_TECH_TITLE_RE = re.compile(
+    r"\b("
+    r"Engineer(?:ing)?|Architect|Scientist|Developer|"
+    r"Technical\s+Program\s+Manager|TPM|"
+    r"Test|Validation|Yield|Failure\s+Analysis|Reliability|Quality|"
+    r"Silicon|Semiconductor|ATE|Automation"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
 def ai_data_title_filter(job):
     """True iff the job title looks AI/data/SWE-related. Title-only match (no description)."""
-    return bool(_AI_DATA_TITLE_RE.search(job.get("name") or ""))
+    return bool(_AI_DATA_TITLE_RE.search(job.get("name") or job.get("title") or ""))
+
+
+def apple_score_filter(job):
+    """Pass Apple technical teams directly; filter non-technical teams by engineering/AI/data titles."""
+    dept = job.get("department") or ""
+    teams = {part.strip().lower() for part in str(dept).split(",") if part.strip()}
+    if teams and teams <= _APPLE_SKIP_TEAMS:
+        return False
+    if teams & _APPLE_TECH_TEAMS:
+        return True
+    title = job.get("name") or job.get("title") or ""
+    return ai_data_title_filter(job) or bool(_APPLE_NON_TECH_TITLE_RE.search(title))
 
 
 # Location target is Shanghai across all sources (matches the NVIDIA monitor).
@@ -57,6 +92,11 @@ SOURCES = {
     "amd": {
         "display": "AMD",
         "fetch": lambda max_jobs=None: fetch_amd(city="Shanghai", max_jobs=max_jobs),
+    },
+    "apple": {
+        "display": "Apple",
+        "fetch": lambda max_jobs=None: fetch_apple(max_jobs=max_jobs),
+        "score_filter": apple_score_filter,
     },
     "arm": {
         "display": "Arm",
