@@ -25,6 +25,7 @@ from .amazon import fetch_amazon
 from .amd import fetch_amd
 from .apple import fetch_apple
 from .arm import fetch_arm
+from .microsoft import fetch_microsoft
 from .workday import make_workday_fetcher
 
 
@@ -110,6 +111,11 @@ SOURCES = {
             site="External",
             location_keyword="Shanghai",
         ),
+    },
+    "microsoft": {
+        "display": "Microsoft",
+        "fetch": lambda max_jobs=None: fetch_microsoft(city="Shanghai", max_jobs=max_jobs),
+        "score_filter": ai_data_title_filter,
     },
 }
 
