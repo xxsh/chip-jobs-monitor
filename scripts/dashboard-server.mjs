@@ -23,6 +23,7 @@ const SOURCE_LABELS = {
   apple: 'Apple',
   arm: 'Arm',
   intel: 'Intel',
+  microsoft: 'Microsoft',
   nvidia: 'NVIDIA',
 };
 

@@ -27,6 +27,7 @@ const sourceColors = {
   apple: '#2c2c2e',
   arm: '#008c95',
   intel: '#2468b2',
+  microsoft: '#6b4fbb',
   nvidia: '#6aa619',
 };
 

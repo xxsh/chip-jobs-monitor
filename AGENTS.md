@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-- `daily.py` orchestrates fetching, diffing, scoring, and reporting; `fetch.py` handles NVIDIA (Playwright), while `sources/` (`amazon`, `amd`, `apple`, `arm`, `intel` via `workday.py`) and `fetch_sources.py` handle HTTP company adapters.
+- `daily.py` orchestrates fetching, diffing, scoring, and reporting; `fetch.py` handles NVIDIA (Playwright), while `sources/` (`amazon`, `amd`, `apple`, `arm`, `intel` via `workday.py`, `microsoft`) and `fetch_sources.py` handle HTTP company adapters.
 - `scorer/src/scorer/` contains profile extraction (`profile.py`), scoring (`score.py`), title eligibility rules (`eligibility.py`, `excluded_titles.json`), the Codex CLI wrapper (`llm.py`), and JSON schemas (`schemas/`).
 - `db.py` and `db/schema.sql` provide MySQL persistence (`runs`, `jobs`, `job_snapshots`, `scores`, `resume_scores`, `job_applications`, `cancellations`); `db.mjs` remains required by Node scripts.
 - `scripts/` contains MySQL maintenance/import tools (`migrate-db.mjs`, `backfill-db.mjs`, `backfill-posted-dates.mjs`, `import-rescore-report.py`) and the dashboard server (`dashboard-server.mjs`, `application-history.mjs`); `web/` holds dashboard assets.
@@ -16,7 +16,7 @@ Run from the repository root; no application build step is configured.
 - `npm run daily:py`: run `daily.py` directly via `.venv/bin/python` (supports `MONITOR_SOURCES`, `SEED_SOURCES`, and `NVIDIA_SKIP_FETCH=1`).
 - `npm run dashboard`: serve the dashboard at `http://127.0.0.1:4173` (override with `DASHBOARD_PORT`).
 - `npm run db:migrate`, `npm run db:backfill`, `npm run db:backfill-posted-dates`, `npm run rescore:import`: manage MySQL schema, historical backfill, and manual rescore imports into `resume_scores`.
-- `npm run daily:test`: run Python pipeline, Arm, Apple, fetch, and scorer tests.
+- `npm run daily:test`: run Python pipeline, Arm, Apple, Microsoft, fetch, and scorer tests.
 - `npm test`: run Node tests (`db.test.mjs` and `scripts/application-history.test.mjs`).
 - `npm run fetch:verify`: compare rendering against golden snapshots.
 - `npm run db:verify`: check Python/Node persistence parity; requires local MySQL.
